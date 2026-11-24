@@ -8,6 +8,9 @@ const { execFileSync } = require('child_process');
 
 const home = path.join(os.homedir(), '.claude');
 const tty = process.stdout.isTTY;
+// A subagent counts as running when it is not marked finished or stopped, and it wrote to its transcript
+// this recently. The time limit is needed because a subagent that died with its session is never marked.
+const RUNNING_WINDOW = 15 * 60e3;
 const paths = new Map(); // sessionId -> transcript file
 const cache = new Map(); // transcript file -> { mtimeMs, midnight, t }
 
@@ -21,10 +24,9 @@ function transcript(sessionId) {
   return paths.get(sessionId);
 }
 
-// Token sums for one session. "in" = fresh input + cache writes + cache reads. Subagents are not counted.
-function tokens(sessionId) {
-  const t = { todayOut: 0, todayIn: 0, allOut: 0, allIn: 0 };
-  const file = transcript(sessionId);
+// Token sums for one transcript file. "in" = fresh input + cache writes + cache reads.
+function usage(file) {
+  const t = { todayOut: 0, todayIn: 0, allOut: 0, allIn: 0, model: '' };
   if (!file) return t;
   const mtimeMs = fs.statSync(file).mtimeMs, midnight = new Date().setHours(0, 0, 0, 0);
   const hit = cache.get(file);
@@ -41,8 +43,26 @@ function tokens(sessionId) {
     const inp = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
     t.allOut += out; t.allIn += inp;
     if (Date.parse(e.timestamp) >= midnight) { t.todayOut += out; t.todayIn += inp; }
+    t.model = e.message.model || t.model;
   }
   cache.set(file, { mtimeMs, midnight, t });
+  return t;
+}
+
+// One session: its own tokens plus its subagents' tokens, and the subagents that are running now.
+// Subagents live next to the session transcript, in <session id>/subagents/agent-*.jsonl (+ .meta.json).
+function session(sessionId) {
+  const main = transcript(sessionId), t = { ...usage(main), subs: [] };
+  if (!main) return t;
+  const dir = main.replace(/\.jsonl$/, '/subagents');
+  let files = []; try { files = fs.readdirSync(dir); } catch {}
+  for (const f of files.filter(f => f.endsWith('.jsonl'))) {
+    const file = path.join(dir, f), u = usage(file), st = fs.statSync(file);
+    for (const key of ['todayOut', 'todayIn', 'allOut', 'allIn']) t[key] += u[key];
+    if (Date.now() - st.mtimeMs > RUNNING_WINDOW) continue;
+    let meta = {}; try { meta = JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, '.meta.json'), 'utf8')); } catch {}
+    if (!meta.finished && !meta.stoppedByUser) t.subs.push({ ...u, type: meta.agentType || 'agent', task: meta.description || '', started: st.birthtimeMs });
+  }
   return t;
 }
 
@@ -90,7 +110,7 @@ function render() {
       tmux: reg.tmux || '-',
       dir: a.cwd.split('/').slice(-2).join('/'),
       name: a.name + (a.status === 'busy' || a.status === 'idle' ? '' : ` · ${a.status}`) + (a.state ? ` · bg ${a.state}` : ''),
-      ...tokens(a.sessionId),
+      ...session(a.sessionId),
     };
   }).sort((x, y) => y.since - x.since); // newest on top inside each group
 
@@ -123,7 +143,13 @@ function render() {
         pair(r.allOut, r.allIn, stale ? M.subtext : M.text, stale ? M.overlay : M.subtext, 16) + ' ' +
         fg(r.tmux === '-' ? M.surface1 : M.blue, fit(r.tmux, 8)) + ' ' + fg(stale ? M.overlay : M.teal, r.dir);
       // every second row gets a faint background, so the eye can follow a row across the wide table
-      lines.push(tty && i % 2 ? bg(M.zebra, line + ' '.repeat(Math.max(0, width - vis(line)))) : line);
+      const put = l => lines.push(tty && i % 2 ? bg(M.zebra, l + ' '.repeat(Math.max(0, width - vis(l)))) : l);
+      put(line);
+      r.subs.forEach((s, j) => { // running subagents, as a small tree under their session
+        put('         ' + fg(M.overlay, j < r.subs.length - 1 ? '├ ' : '└ ') + fg(M.subtext, fit(s.task || s.type, 30)) + ' ' +
+          bar(s.todayOut, maxOut) + ' ' + pair(s.todayOut, s.todayIn, M.peach, M.subtext, 16) + ' ' +
+          fg(M.mauve, s.type) + fg(M.overlay, ` · ${s.model.replace('claude-', '')} · running ${ago(s.started)}`));
+      });
     });
   }
 
