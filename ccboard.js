@@ -34,8 +34,10 @@ function usage(file) {
 
   const byMessage = new Map(); // one API message is written as several lines; keep the last
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    if (!line.includes('"usage"')) continue;
+    if (!line.includes('"usage"') && !line.includes('"turn_duration"')) continue;
     let e; try { e = JSON.parse(line); } catch { continue; }
+    // Claude Code writes this entry when a turn ends; keep the last one
+    if (e.type === 'system' && e.subtype === 'turn_duration') t.turn = { end: Date.parse(e.timestamp), ms: e.durationMs };
     if (e.type === 'assistant' && e.message && e.message.usage) byMessage.set(e.message.id, e);
   }
   for (const e of byMessage.values()) {
@@ -90,7 +92,7 @@ const vis = s => [...s.replace(/\x1b\[[0-9;]*m/g, '').replace(/\p{M}/gu, '')].le
 const pair = (out, inn, cOut, cIn, n) => // "out / in" with its own color per side, padded to n columns
   fg(cOut, k(out)) + fg(cIn, ' / ' + k(inn)) + ' '.repeat(Math.max(0, n - `${k(out)} / ${k(inn)}`.length));
 const k = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n);
-const ago = ms => { const m = (Date.now() - ms) / 60000; return m < 60 ? Math.round(m) + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd'; };
+const ago = ms => { const m = (Date.now() - ms) / 60000; return m < 1 ? Math.floor(m * 60) + 's' : m < 60 ? Math.round(m) + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd'; };
 
 const GROUPS = [ // key, title, note, icon, color
   ['wait', 'NEEDS YOU', '', I.wait, M.yellow],
@@ -127,7 +129,7 @@ function render() {
       capsule(M.peach, I.tokens, `today ${k(sum('todayOut'))} out · ${k(sum('todayIn'))} in`),
     ].join(' ') + fg(M.overlay, `  ${agents.length - rows.length} stopped hidden`),
     '',
-    fg(M.subtext, '    ' + [fit('FOR', 4), fit('SESSION', 32), fit('OUTPUT', 10), fit('TODAY out / in', 16), fit('TOTAL out / in', 16), fit('TMUX', 8), 'DIR'].join(' ')),
+    fg(M.subtext, '    ' + [fit('FOR', 4), fit('RAN', 4), fit('SESSION', 32), fit('OUTPUT', 10), fit('TODAY out / in', 16), fit('TOTAL out / in', 16), fit('TMUX', 8), 'DIR'].join(' ')),
   ];
   for (const [key, title, note, icon, color] of GROUPS) {
     const group = rows.filter(r => r.group === key);
@@ -137,7 +139,10 @@ function render() {
     lines.push('', ' ' + fg(color, bold(label)) + fg(M.overlay, tail) + fg(M.surface1, '─'.repeat(Math.max(0, width - title.length - tail.length - 4))));
     group.forEach((r, i) => {
       const used = r.todayOut > 0; // zeros stay grey so real use stands out
-      const line = '  ' + fg(color, icon + ' ' + fit(ago(r.since), 4)) + ' ' +
+      // RAN: a working session counts up; a waiting one shows how long the turn that just ended took.
+      // Empty when the last turn has no recorded duration (it was interrupted, or no turn ran yet).
+      const ran = key === 'work' ? ago(r.since) : r.turn && Math.abs(r.since - r.turn.end) < 5000 ? ago(Date.now() - r.turn.ms) : '';
+      const line = '  ' + fg(color, icon + ' ' + fit(ago(r.since), 4)) + ' ' + fg(stale ? M.overlay : M.subtext, fit(ran, 4)) + ' ' +
         (stale ? fg(M.subtext, fit(r.name, 32)) : fg(M.text, bold(fit(r.name, 32)))) + ' ' +
         (stale ? fit('', 27) : bar(r.todayOut, maxOut) + ' ' + pair(r.todayOut, r.todayIn, used ? M.peach : M.overlay, used ? M.subtext : M.overlay, 16)) + ' ' +
         pair(r.allOut, r.allIn, stale ? M.subtext : M.text, stale ? M.overlay : M.subtext, 16) + ' ' +
@@ -146,7 +151,7 @@ function render() {
       const put = l => lines.push(tty && i % 2 ? bg(M.zebra, l + ' '.repeat(Math.max(0, width - vis(l)))) : l);
       put(line);
       r.subs.forEach((s, j) => { // running subagents, as a small tree under their session
-        put('         ' + fg(M.overlay, j < r.subs.length - 1 ? '├ ' : '└ ') + fg(M.subtext, fit(s.task || s.type, 30)) + ' ' +
+        put('              ' + fg(M.overlay, j < r.subs.length - 1 ? '├ ' : '└ ') + fg(M.subtext, fit(s.task || s.type, 30)) + ' ' +
           bar(s.todayOut, maxOut) + ' ' + pair(s.todayOut, s.todayIn, M.peach, M.subtext, 16) + ' ' +
           fg(M.mauve, s.type) + fg(M.overlay, ` · ${s.model.replace('claude-', '')} · running ${ago(s.started)}`));
       });

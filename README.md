@@ -9,19 +9,19 @@ It answers two questions in one screen:
 ```
   ccboard 12:21:51   5 need you   1 working   6 stale   today 49k out · 4.5M in   6 stopped hidden
 
-    FOR  SESSION                      OUTPUT     TODAY out / in   TOTAL out / in   TMUX     DIR
+    FOR  RAN  SESSION                      OUTPUT     TODAY out / in   TOTAL out / in   TMUX     DIR
 
- NEEDS YOU 5 ──────────────────────────────────────────────────────────────────────────────────────
-  9m   chat-redesign-37               ╸━━━━━━━━━ 1k / 228k        14k / 1.8M       -        daywork/chat-redesign
-  20m  tananut-profile-ba             ━━━━━━━━━━ 4k / 1.2M        28k / 5.9M       -        work/tananut-profile
-  15h  invest-97                      ━━━━━━━━━━ 0 / 0            95k / 5.8M       0:@0.%1  work/invest
+ NEEDS YOU 5 ───────────────────────────────────────────────────────────────────────────────────────────
+  9m   12m  chat-redesign-37               ╸━━━━━━━━━ 1k / 228k        14k / 1.8M       -        daywork/chat-redesign
+  20m  3m   tananut-profile-ba             ━━━━━━━━━━ 4k / 1.2M        28k / 5.9M       -        work/tananut-profile
+  15h       invest-97                      ━━━━━━━━━━ 0 / 0            95k / 5.8M       0:@0.%1  work/invest
 
- WORKING 1 ────────────────────────────────────────────────────────────────────────────────────────
-  1m   work-e8                        ━━━━━━━━━━ 44k / 3.0M       44k / 3.0M       0:@0.%2  tananut/work
-       └ Find the retention config    ━╸━━━━━━━━ 3k / 200k        Explore · haiku-5-5 · running 2m
+ WORKING 1 ─────────────────────────────────────────────────────────────────────────────────────────────
+  3m   3m   work-e8                        ━━━━━━━━━━ 44k / 3.0M       44k / 3.0M       0:@0.%2  tananut/work
+            └ Find the retention config    ━╸━━━━━━━━ 3k / 200k        Explore · haiku-5-5 · running 2m
 
- STALE 6 · waiting over a day ─────────────────────────────────────────────────────────────────────
-  3d   work-c0                                                    9k / 275k        -        tananut/work
+ STALE 6 · waiting over a day ──────────────────────────────────────────────────────────────────────────
+  3d   1m   work-c0                                                    9k / 275k        -        tananut/work
 ```
 
 The real screen has colors and icons, which this text sample cannot show.
@@ -70,6 +70,7 @@ not listed. The top line only counts them.
 | Column | Meaning |
 |---|---|
 | `FOR` | How long the session has been in its current state. |
+| `RAN` | How long the latest turn ran. A working session counts up. A waiting session shows how long the turn that just ended took. It is empty when Claude Code recorded no duration for that turn, for example when you interrupted it. |
 | `SESSION` | The session name from Claude Code. Background sessions also show their state, such as `bg done`. |
 | `OUTPUT` | A bar for today's output tokens. The busiest session today gets a full bar, and the others are drawn relative to it. It is not a quota. |
 | `TODAY out / in` | Tokens since midnight, local time. |
@@ -103,7 +104,7 @@ ccboard only reads. It never writes to Claude Code's files and never talks to th
 |---|---|
 | List of sessions, busy or idle | `claude agents --json` |
 | Time of the last state change, tmux pane | `~/.claude/sessions/<pid>.json` |
-| Tokens per session | `~/.claude/projects/<project>/<session id>.jsonl` |
+| Tokens per session, turn duration | `~/.claude/projects/<project>/<session id>.jsonl` |
 | Subagents and their tokens | `~/.claude/projects/<project>/<session id>/subagents/` |
 
 Transcripts are parsed again only when their file changes, so a refresh is cheap.
